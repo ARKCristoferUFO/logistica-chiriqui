@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Panel de Despacho | Logística Chiriquí</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Leaflet CSS y JS para el mapa -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+
+  <!-- Barra superior -->
+  <header class="bg-slate-900 border-b border-slate-800 px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+    <div>
+      <h1 class="text-xl font-bold text-white">🖥️ Centro de Despacho — Chiriquí</h1>
+      <p class="text-xs text-slate-400">Monitoreo en tiempo real de flota, rutas y combustible</p>
+    </div>
+    <div class="flex items-center gap-3">
+      <span id="realtime-badge" class="text-xs bg-emerald-500/20 text-emerald-400 px-3 py-1 rounded-full border border-emerald-500/30">
+        ● Tiempo Real Activo
+      </span>
+      <a href="driver.html" class="text-xs bg-slate-800 hover:bg-slate-700 px-3 py-2 rounded-lg border border-slate-700">
+        Ir a Vista Conductor →
+      </a>
+      <a href="index.html" class="text-xs text-slate-400 hover:text-white px-2">Inicio</a>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto p-6 space-y-6">
+
+    <!-- 1. Tarjetas de Indicadores (KPIs) -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
+        <div class="text-xs text-slate-400">Flota Registrada</div>
+        <div id="kpi-flota" class="text-2xl font-bold mt-1">0 unidades</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
+        <div class="text-xs text-slate-400">Rutas Activas</div>
+        <div id="kpi-rutas" class="text-2xl font-bold text-blue-400 mt-1">0</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
+        <div class="text-xs text-slate-400">Entregas Completadas</div>
+        <div id="kpi-entregas" class="text-2xl font-bold text-emerald-400 mt-1">0 / 0</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
+        <div class="text-xs text-slate-400">Gasto Combustible</div>
+        <div id="kpi-combustible" class="text-2xl font-bold text-amber-400 mt-1">$0.00</div>
+      </div>
+    </section>
+
+    <!-- 2. Mapa en Vivo + Crear Nueva Ruta -->
+    <section class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      
+      <!-- Mapa de Chiriquí -->
+      <div class="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="font-bold text-base">🗺️ Mapa de Entregas en Chiriquí</h2>
+          <div class="flex gap-3 text-xs">
+            <span class="text-amber-400">● Pendiente</span>
+            <span class="text-emerald-400">● Entregado</span>
+            <span class="text-red-400">● Incidencia</span>
+          </div>
+        </div>
+        <div id="mapa" class="w-full h-96 rounded-lg z-0"></div>
+      </div>
+
+      <!-- Formulario: Planificar Despacho -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="font-bold text-base mb-4">➕ Nuevo Despacho / Ruta</h2>
+        <form id="form-ruta" class="space-y-3 text-sm">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Vehículo</label>
+            <select id="select-vehiculo" required class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2.5 text-white"></select>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Conductor</label>
+            <select id="select-conductor" required class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2.5 text-white"></select>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Origen</label>
+              <input type="text" id="input-origen" value="Bodega David" required class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-white" />
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Zona Destino</label>
+              <input type="text" id="input-destino" placeholder="Ej. Boquete" required class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-white" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Kilometraje Inicial (Odómetro)</label>
+            <input type="number" id="input-km" value="45200" required class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-white" />
+          </div>
+          <button type="submit" class="w-full bg-blue-600 hover:bg-blue-500 font-semibold py-2.5 rounded-lg transition mt-2">
+            Crear Ruta en Curso
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- 3. Agregar Paradas a una Ruta + Lista de Entregas -->
+    <section class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      
+      <!-- Formulario: Agregar Entrega/Cliente -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="font-bold text-base mb-4">📦 Agregar Parada a Ruta</h2>
+        <form id="form-entrega" class="space-y-3 text-sm">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Seleccionar Ruta</label>
+            <select id="select-ruta" required class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2.5 text-white"></select>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Cliente / Comercio</label>
+            <input type="text" id="input-cliente" placeholder="Ej. Supermercado Romero Boquete" required class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-white" />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Ubicación Rápida en Chiriquí</label>
+            <select id="preset-ubicacion" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-white">
+              <option value="8.4272,-82.4308">David Centro (Parque Cervantes)</option>
+              <option value="8.7802,-82.4414">Bajo Boquete (Centro)</option>
+              <option value="8.4819,-82.6197">La Concepción (Bugaba)</option>
+              <option value="8.7725,-82.6336">Volcán (Tierras Altas)</option>
+              <option value="8.4586,-82.4269">Dolega</option>
+              <option value="8.2778,-82.8622">Puerto Armuelles (Barú)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Referencia Exacta</label>
+            <input type="text" id="input-referencia" placeholder="Frente a la vía principal, portón azul" required class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-white" />
+          </div>
+          <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 font-semibold py-2.5 rounded-lg transition">
+            Asignar Entrega
+          </button>
+        </form>
+      </div>
+
+      <!-- Tabla de Monitoreo de Entregas -->
+      <div class="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-xl p-5 overflow-x-auto">
+        <h2 class="font-bold text-base mb-4">📋 Estado de Entregas en Tiempo Real</h2>
+        <table class="w-full text-left text-sm border-collapse">
+          <thead>
+            <tr class="border-b border-slate-800 text-xs text-slate-400">
+              <th class="pb-2">Cliente</th>
+              <th class="pb-2">Referencia</th>
+              <th class="pb-2">Estado</th>
+              <th class="pb-2">Hora / Nota</th>
+            </tr>
+          </thead>
+          <tbody id="tabla-entregas" class="divide-y divide-slate-800">
+            <tr><td colspan="4" class="py-4 text-center text-slate-500">Cargando entregas...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    const SUPABASE_URL = 'https://ygqrnyghotzozidysuli.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_6lZJjureGNvGoE2h5FWScg_vdt_HZ7r';
+    const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    // 1. Inicializar Mapa centrado en Chiriquí (David)
+    const mapa = L.map('mapa').setView([8.48, -82.48], 10);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(mapa);
+    let capaMarcadores = L.layerGroup().addTo(mapa);
+
+    // 2. Cargar datos iniciales
+    async function cargarTodo() {
+      await Promise.all([
+        cargarSelects(),
+        cargarKPIsYEntregas()
+      ]);
+    }
+
+    async function cargarSelects() {
+      const { data: vehiculos } = await db.from('vehiculos').select('*');
+      const { data: conductores } = await db.from('conductores').select('*');
+      const { data: rutas } = await db.from('rutas_despachos').select('*').order('created_at', { ascending: false });
+
+      if (vehiculos) {
+        document.getElementById('kpi-flota').textContent = `${vehiculos.length} unidades`;
+        document.getElementById('select-vehiculo').innerHTML = vehiculos
+          .map(v => `<option value="${v.id}">${v.placa} - ${v.modelo} (${v.capacidad_kg} kg)</option>`).join('');
+      }
+
+      if (conductores) {
+        document.getElementById('select-conductor').innerHTML = conductores
+          .map(c => `<option value="${c.id}">${c.nombre} (${c.licencia_tipo})</option>`).join('');
+      }
+
+      if (rutas) {
+        const activas = rutas.filter(r => r.estado !== 'completada').length;
+        document.getElementById('kpi-rutas').textContent = activas;
+        document.getElementById('select-ruta').innerHTML = rutas.length
+          ? rutas.map(r => `<option value="${r.id}">${r.origen} → ${r.destino_zona} (${r.estado})</option>`).join('')
+          : '<option value="">Primero crea una ruta arriba</option>';
+      }
+    }
+
+    async function cargarKPIsYEntregas() {
+      // Entregas
+      const { data: entregas } = await db.from('entregas').select('*').order('created_at', { ascending: false });
+      capaMarcadores.clearLayers();
+
+      if (entregas) {
+        const completadas = entregas.filter(e => e.estado_entrega === 'entregado').length;
+        document.getElementById('kpi-entregas').textContent = `${completadas} / ${entregas.length}`;
+
+        const tbody = document.getElementById('tabla-entregas');
+        if (entregas.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="4" class="py-4 text-center text-slate-500">Aún no hay paradas registradas. Agrega una a la izquierda.</td></tr>';
+        } else {
+          tbody.innerHTML = entregas.map(e => {
+            const badge = e.estado_entrega === 'entregado'
+              ? '<span class="bg-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded text-xs">Entregado</span>'
+              : e.estado_entrega === 'incidencia'
+              ? '<span class="bg-red-500/20 text-red-400 px-2 py-0.5 rounded text-xs">Incidencia</span>'
+              : '<span class="bg-amber-500/20 text-amber-400 px-2 py-0.5 rounded text-xs">Pendiente</span>';
+
+            const hora = e.hora_entrega ? new Date(e.hora_entrega).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : '-';
+
+            // Pintar pin en el mapa
+            const colorPin = e.estado_entrega === 'entregado' ? '#10b981' : e.estado_entrega === 'incidencia' ? '#ef4444' : '#f59e0b';
+            L.circleMarker([e.latitud, e.longitud], {
+              radius: 9,
+              fillColor: colorPin,
+              color: '#ffffff',
+              weight: 2,
+              fillOpacity: 0.9
+            }).bindPopup(`<b>${e.cliente_nombre}</b><br>${e.direccion_referencia}<br>Estado: ${e.estado_entrega}`)
+              .addTo(capaMarcadores);
+
+            return `
+              <tr>
+                <td class="py-3 font-medium">${e.cliente_nombre}</td>
+                <td class="py-3 text-slate-400 text-xs">${e.direccion_referencia}</td>
+                <td class="py-3">${badge}</td>
+                <td class="py-3 text-xs text-slate-400">${hora} ${e.observaciones ? '• ' + e.observaciones : ''}</td>
+              </tr>
+            `;
+          }).join('');
+        }
+      }
+
+      // Combustible
+      const { data: cargas } = await db.from('cargas_combustible').select('costo_total');
+      if (cargas) {
+        const total = cargas.reduce((acc, item) => acc + Number(item.costo_total), 0);
+        document.getElementById('kpi-combustible').textContent = `$${total.toFixed(2)}`;
+      }
+    }
+
+    // 3. Guardar Nueva Ruta
+    document.getElementById('form-ruta').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const payload = {
+        vehiculo_id: document.getElementById('select-vehiculo').value,
+        conductor_id: document.getElementById('select-conductor').value,
+        origen: document.getElementById('input-origen').value,
+        destino_zona: document.getElementById('input-destino').value,
+        kilometraje_inicial: Number(document.getElementById('input-km').value),
+        estado: 'en_curso'
+      };
+
+      const { error } = await db.from('rutas_despachos').insert([payload]);
+      if (error) return alert('Error: ' + error.message);
+      alert('✅ Ruta creada y activa');
+      e.target.reset();
+      cargarTodo();
+    });
+
+    // 4. Guardar Nueva Parada / Entrega
+    document.getElementById('form-entrega').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const rutaId = document.getElementById('select-ruta').value;
+      if (!rutaId) return alert('Primero debes crear una ruta arriba.');
+
+      const [lat, lng] = document.getElementById('preset-ubicacion').value.split(',').map(Number);
+
+      const payload = {
+        ruta_id: rutaId,
+        cliente_nombre: document.getElementById('input-cliente').value,
+        direccion_referencia: document.getElementById('input-referencia').value,
+        latitud: lat,
+        longitud: lng,
+        estado_entrega: 'pendiente'
+      };
+
+      const { error } = await db.from('entregas').insert([payload]);
+      if (error) return alert('Error: ' + error.message);
+      e.target.reset();
+      cargarKPIsYEntregas();
+    });
+
+    // 5. Escuchar cambios en TIEMPO REAL desde la app del conductor
+    db.channel('cambios-entregas')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'entregas' }, () => {
+        cargarKPIsYEntregas();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'cargas_combustible' }, () => {
+        cargarKPIsYEntregas();
+      })
+      .subscribe();
+
+    cargarTodo();
+  </script>
+</body>
+</html>

@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>App Conductor | Logística Chiriquí</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen pb-10">
+
+  <!-- Barra superior móvil -->
+  <header class="bg-slate-900 border-b border-slate-800 px-4 py-4 flex items-center justify-between sticky top-0 z-10">
+    <div>
+      <span class="text-[11px] uppercase tracking-wider text-emerald-400 font-bold">Modo Conductor</span>
+      <h1 class="text-lg font-bold leading-tight">🚚 Ruta de Entregas</h1>
+    </div>
+    <a href="admin.html" class="text-xs bg-slate-800 hover:bg-slate-700 px-3 py-2 rounded-lg border border-slate-700">
+      Panel Admin
+    </a>
+  </header>
+
+  <main class="max-w-lg mx-auto p-4 space-y-6">
+
+    <!-- 1. Selector de Conductor -->
+    <section class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+      <label class="block text-xs text-slate-400 mb-1">Selecciona tu perfil de conductor:</label>
+      <select id="select-driver" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-3 text-white font-semibold">
+        <option value="">Cargando conductores...</option>
+      </select>
+      <div id="info-ruta-activa" class="mt-3 text-xs text-slate-400 bg-slate-950 p-3 rounded-lg border border-slate-800">
+        Selecciona tu nombre para ver tus entregas asignadas.
+      </div>
+    </section>
+
+    <!-- 2. Lista de Paradas / Entregas -->
+    <section class="space-y-3">
+      <h2 class="font-bold text-sm text-slate-300 uppercase tracking-wider">📦 Paradas Asignadas</h2>
+      <div id="lista-paradas" class="space-y-3">
+        <div class="text-center text-slate-500 text-sm py-6 bg-slate-900/50 rounded-xl border border-slate-800">
+          Sin paradas cargadas aún.
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Reporte Rápido de Combustible -->
+    <section class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+      <h2 class="font-bold text-base mb-1">⛽ Registrar Carga de Combustible</h2>
+      <p class="text-xs text-slate-400 mb-4">El gasto se reflejará al instante en el panel de control.</p>
+
+      <form id="form-combustible" class="space-y-3 text-sm">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Camión / Placa</label>
+          <select id="select-vehiculo-fuel" required class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2.5 text-white"></select>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Galones</label>
+            <input type="number" step="0.01" id="input-galones" placeholder="Ej. 15.5" required class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2.5 text-white" />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Costo Total ($)</label>
+            <input type="number" step="0.01" id="input-costo" placeholder="Ej. 58.20" required class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2.5 text-white" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Odómetro Actual (km)</label>
+          <input type="number" id="input-odometro" placeholder="Ej. 45340" required class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2.5 text-white" />
+        </div>
+        <button type="submit" class="w-full bg-amber-600 hover:bg-amber-500 text-white font-bold py-3 rounded-xl transition">
+          Guardar Carga de Combustible
+        </button>
+      </form>
+    </section>
+
+  </main>
+
+  <script>
+    const SUPABASE_URL = 'https://ygqrnyghotzozidysuli.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_6lZJjureGNvGoE2h5FWScg_vdt_HZ7r';
+    const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    let rutaActualId = null;
+
+    // 1. Cargar conductores y camiones
+    async function iniciar() {
+      const { data: conductores } = await db.from('conductores').select('*').eq('activo', true);
+      const selectDriver = document.getElementById('select-driver');
+
+      if (conductores && conductores.length > 0) {
+        selectDriver.innerHTML = conductores.map(c => `<option value="${c.id}">${c.nombre}</option>`).join('');
+        cargarRutaDelConductor(conductores[0].id);
+      }
+
+      const { data: vehiculos } = await db.from('vehiculos').select('*');
+      if (vehiculos) {
+        document.getElementById('select-vehiculo-fuel').innerHTML = vehiculos
+          .map(v => `<option value="${v.id}">${v.placa} - ${v.modelo}</option>`).join('');
+      }
+    }
+
+    document.getElementById('select-driver').addEventListener('change', (e) => {
+      cargarRutaDelConductor(e.target.value);
+    });
+
+    // 2. Buscar ruta activa del conductor seleccionado y sus entregas
+    async function cargarRutaDelConductor(conductorId) {
+      const infoBox = document.getElementById('info-ruta-activa');
+      const lista = document.getElementById('lista-paradas');
+
+      const { data: rutas } = await db
+        .from('rutas_despachos')
+        .select('*, vehiculos(placa, modelo)')
+        .eq('conductor_id', conductorId)
+        .neq('estado', 'completada')
+        .order('created_at', { ascending: false })
+        .limit(1);
+
+      if (!rutas || rutas.length === 0) {
+        rutaActualId = null;
+        infoBox.innerHTML = '⚠️ No tienes rutas activas asignadas en este momento.';
+        lista.innerHTML = '<div class="text-center text-slate-500 text-sm py-6 bg-slate-900/50 rounded-xl border border-slate-800">Sin entregas pendientes para este conductor.</div>';
+        return;
+      }
+
+      const ruta = rutas[0];
+      rutaActualId = ruta.id;
+      const unidad = ruta.vehiculos ? `${ruta.vehiculos.placa} (${ruta.vehiculos.modelo})` : 'Sin unidad';
+
+      infoBox.innerHTML = `
+        <div class="text-white font-semibold">Ruta: ${ruta.origen} → ${ruta.destino_zona}</div>
+        <div class="mt-1">Camión: <span class="text-emerald-400">${unidad}</span> • Km salida: ${ruta.kilometraje_inicial}</div>
+      `;
+
+      cargarParadas(ruta.id);
+    }
+
+    async function cargarParadas(rutaId) {
+      const lista = document.getElementById('lista-paradas');
+      const { data: entregas } = await db
+        .from('entregas')
+        .select('*')
+        .eq('ruta_id', rutaId)
+        .order('created_at', { ascending: true });
+
+      if (!entregas || entregas.length === 0) {
+        lista.innerHTML = '<div class="text-center text-slate-500 text-sm py-6 bg-slate-900/50 rounded-xl border border-slate-800">Esta ruta aún no tiene paradas agregadas.</div>';
+        return;
+      }
+
+      lista.innerHTML = entregas.map(e => {
+        const yaEntregado = e.estado_entrega === 'entregado';
+        const esIncidencia = e.estado_entrega === 'incidencia';
+
+        const borde = yaEntregado ? 'border-emerald-500/40 bg-emerald-950/20' : esIncidencia ? 'border-red-500/40 bg-red-950/20' : 'border-slate-800 bg-slate-900';
+        const mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${e.latitud},${e.longitud}`;
+
+        return `
+          <div class="border ${borde} rounded-xl p-4 space-y-3">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <h3 class="font-bold text-base text-white">${e.cliente_nombre}</h3>
+                <p class="text-xs text-slate-400 mt-0.5">${e.direccion_referencia}</p>
+              </div>
+              <span class="text-xs px-2.5 py-1 rounded-full font-semibold ${
+                yaEntregado ? 'bg-emerald-500/20 text-emerald-400' : esIncidencia ? 'bg-red-500/20 text-red-400' : 'bg-amber-500/20 text-amber-400'
+              }">
+                ${e.estado_entrega.toUpperCase()}
+              </span>
+            </div>
+
+            <div class="flex flex-wrap gap-2 pt-1">
+              <a href="${mapsUrl}" target="_blank" class="flex-1 text-center bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 border border-blue-500/30 text-xs font-semibold py-2.5 px-3 rounded-lg">
+                📍 Abrir GPS
+              </a>
+              ${!yaEntregado ? `
+                <button onclick="actualizarEntrega('${e.id}', 'entregado')" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold py-2.5 px-3 rounded-lg">
+                  ✅ Confirmar Entrega
+                </button>
+                <button onclick="reportarIncidencia('${e.id}')" class="bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-500/30 text-xs font-semibold py-2.5 px-3 rounded-lg">
+                  ⚠️ Incidencia
+                </button>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // 3. Confirmar entrega o incidencia
+    async function actualizarEntrega(entregaId, nuevoEstado, nota = '') {
+      const { error } = await db
+        .from('entregas')
+        .update({
+          estado_entrega: nuevoEstado,
+          hora_entrega: new Date().toISOString(),
+          observaciones: nota || null
+        })
+        .eq('id', entregaId);
+
+      if (error) return alert('Error: ' + error.message);
+      if (rutaActualId) cargarParadas(rutaActualId);
+    }
+
+    function reportarIncidencia(entregaId) {
+      const motivo = prompt('Describe brevemente la incidencia (ej. Local cerrado, cliente no disponible):');
+      if (motivo !== null) {
+        actualizarEntrega(entregaId, 'incidencia', motivo || 'Incidencia reportada');
+      }
+    }
+
+    // 4. Registrar combustible
+    document.getElementById('form-combustible').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const payload = {
+        vehiculo_id: document.getElementById('select-vehiculo-fuel').value,
+        ruta_id: rutaActualId,
+        galones: Number(document.getElementById('input-galones').value),
+        costo_total: Number(document.getElementById('input-costo').value),
+        odometro_actual: Number(document.getElementById('input-odometro').value)
+      };
+
+      const { error } = await db.from('cargas_combustible').insert([payload]);
+      if (error) return alert('Error: ' + error.message);
+      alert('✅ Carga de combustible registrada');
+      e.target.reset();
+    });
+
+    iniciar();
+  </script>
+</body>
+</html>
